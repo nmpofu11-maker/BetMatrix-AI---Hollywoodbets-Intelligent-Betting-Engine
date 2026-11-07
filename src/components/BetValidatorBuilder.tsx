@@ -72,6 +72,7 @@ export const BetValidatorBuilder: React.FC<BetValidatorBuilderProps> = ({
   const [stakeZar, setStakeZar] = React.useState<number>(150);
   const [isAnalyzing, setIsAnalyzing] = React.useState<boolean>(false);
   const [analysisResult, setAnalysisResult] = React.useState<any | null>(null);
+  const [analysisError, setAnalysisError] = React.useState<string | null>(null);
   const [simulationRuns, setSimulationRuns] = React.useState<any | null>(null);
 
   // Dynamic real upcoming fixtures state (starts with activeFixtures or empty array)
@@ -378,8 +379,14 @@ export const BetValidatorBuilder: React.FC<BetValidatorBuilderProps> = ({
 
   // Trigger AI Slip Analysis
   const runAiAnalysis = async () => {
-    if (legs.length === 0) return;
+    if (legs.length === 0) {
+      setAnalysisResult(null);
+      setAnalysisError(null);
+      setSimulationRuns(null);
+      return;
+    }
     setIsAnalyzing(true);
+    setAnalysisError(null);
     try {
       const response = await fetch('/api/ai/analyze-bet-slip', {
         method: 'POST',
@@ -392,11 +399,14 @@ export const BetValidatorBuilder: React.FC<BetValidatorBuilderProps> = ({
         }),
       });
 
-      if (!response.ok) {
-        throw new Error('Analysis failed');
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) {
+        setAnalysisResult(null);
+        setSimulationRuns(null);
+        setAnalysisError(data?.error || 'Could not analyze slip. Verify leg odds and stake.');
+        return;
       }
 
-      const data = await response.json();
       setAnalysisResult(data);
 
       // Run Monte Carlo simulation based on estimated probability
@@ -413,8 +423,10 @@ export const BetValidatorBuilder: React.FC<BetValidatorBuilderProps> = ({
         expectedProfitZar: Math.round(runs * (prob * (totalOdds * stakeZar - stakeZar) - (1 - prob) * stakeZar) / runs),
       });
 
-    } catch (err) {
-      console.error(err);
+    } catch {
+      setAnalysisResult(null);
+      setSimulationRuns(null);
+      setAnalysisError('Analysis service is temporarily unreachable. Please retry.');
     } finally {
       setIsAnalyzing(false);
     }
@@ -1308,6 +1320,14 @@ export const BetValidatorBuilder: React.FC<BetValidatorBuilderProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Analysis Error Banner */}
+            {analysisError && (
+              <div className="p-3 rounded-xl bg-amber-950/50 border border-amber-600/60 text-amber-200 text-xs flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <span>{analysisError}</span>
+              </div>
+            )}
 
             {/* AI Verdict & Strategic Advice Card */}
             {analysisResult && (

@@ -38,30 +38,34 @@ test('TheRundown mapping refuses to invent missing draw odds or mix books', () =
   assert.equal(rows[0].awayOdds, undefined);
 });
 
-test('normalizeTheRundownEvent keeps empty bookmaker lines unavailable without substituting fake odds', async () => {
-  const { normalizeTheRundownEvent } = await import('../src/services/serverTheRundown.ts');
-  const normalized = normalizeTheRundownEvent({
-    event_id: 'ev-1234',
-    event_date: '2026-10-11T15:00:00Z',
-    teams: [{ name: 'Liverpool', is_home: true }, { name: 'Everton', is_home: false }]
+test('TheRundown adapter keeps empty bookmaker lines unavailable without substituting fake odds', () => {
+  const rows = mapFixtureRows({
+    events: [{
+      event_id: 'ev-1234',
+      event_date: '2026-10-11T15:00:00Z',
+      teams: [{ name: 'Liverpool', is_home: true }, { name: 'Everton', is_home: false }],
+    }],
   });
-  assert.equal(normalized.homeOdds, undefined);
-  assert.equal(normalized.drawOdds, undefined);
-  assert.equal(normalized.awayOdds, undefined);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].homeOdds, undefined);
+  assert.equal(rows[0].drawOdds, undefined);
+  assert.equal(rows[0].awayOdds, undefined);
 });
 
-test('normalizeSportApiFixture keeps missing odds undefined without substituting defaults', async () => {
-  const { normalizeSportApiFixture } = await import('../src/services/serverSportApiAi.ts');
-  const normalized = normalizeSportApiFixture({
+test('mapSportApi keeps missing odds undefined without substituting defaults', async () => {
+  const { mapSportApi } = await import('../src/services/freeSources.ts');
+  const futureDate = new Date(Date.now() + 24 * 3600000).toISOString().replace('T', ' ').slice(0, 19);
+  const mapped = mapSportApi([{
     id: 998877,
     home_team: 'Kaizer Chiefs',
     away_team: 'Orlando Pirates',
-    datetime: '2026-10-11 15:30:00',
-    league: 'Betway Premiership'
-  });
-  assert.equal(normalized.homeOdds, undefined);
-  assert.equal(normalized.drawOdds, undefined);
-  assert.equal(normalized.awayOdds, undefined);
+    datetime: futureDate,
+    league: 'Betway Premiership',
+  }]);
+  assert.equal(mapped.fixtures.length, 1);
+  assert.equal(mapped.fixtures[0].markets.home, undefined);
+  assert.equal(mapped.fixtures[0].markets.draw, undefined);
+  assert.equal(mapped.fixtures[0].markets.away, undefined);
 });
 
 test('computeMathematicalProbabilities returns zero and refuses to fabricate probabilities when odds are missing', async () => {

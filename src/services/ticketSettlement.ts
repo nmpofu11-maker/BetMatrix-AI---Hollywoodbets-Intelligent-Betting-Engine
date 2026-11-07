@@ -8,6 +8,9 @@ export interface MatchResultEvidence {
   awayGoals: number;
   status: string;
   source: string;
+  sourceUrl?: string;
+  retrievedAt?: string;
+  rationale?: string;
 }
 export interface SettlementSummary { tickets: any[]; checkedLegs: number; settledCount: number; updatedCount: number; }
 const FINAL_STATUSES = new Set(['FT', 'AET', 'PEN', 'FINAL', 'FINISHED', 'STATUS_FINAL', 'FULL_TIME', 'FULLTIME']);
@@ -124,8 +127,17 @@ export function settleTicketsFromResults(tickets: any[], results: MatchResultEvi
       if (!isFinalResult(result)) return leg;
       const score = result.homeGoals + '-' + result.awayGoals;
       const outcome = resolveSelectionOutcome(leg, result.homeGoals, result.awayGoals, result.homeTeam, result.awayTeam);
-      const nextLeg = { ...leg, score, actualScore: score, matchStatus: String(result.status).toUpperCase(),
-        verificationSource: result.source, ...(outcome ? { status: outcome } : {}) };
+      const nextLeg = {
+        ...leg,
+        score,
+        actualScore: score,
+        matchStatus: String(result.status).toUpperCase(),
+        verificationSource: result.source,
+        ...(result.sourceUrl ? { sourceUrl: result.sourceUrl } : {}),
+        ...(result.retrievedAt ? { retrievedAt: result.retrievedAt } : {}),
+        ...(result.rationale ? { rationale: result.rationale } : {}),
+        ...(outcome ? { status: outcome } : {}),
+      };
       if (JSON.stringify(nextLeg) !== JSON.stringify(leg)) ticketChanged = true;
       return nextLeg;
     });
