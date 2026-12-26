@@ -47,7 +47,7 @@ import {
   generateRiskAlerts 
 } from './utils/analytics';
 import { checkPendingBets } from './utils/betTracker';
-import { applyServerSettlements } from './utils/ledgerMerge';
+import { applyServerSettlements, cleanTickets } from './utils/ledgerMerge';
 import AutomationCenter from './components/AutomationCenter';
 
 const STORAGE_KEYS = {
@@ -275,7 +275,7 @@ export default function App() {
         if (res.ok) {
           const serverData = await res.json();
           if (serverData && Array.isArray(serverData.tickets)) {
-            setTickets(serverData.tickets);
+            setTickets(cleanTickets(serverData.tickets));
           }
           if (typeof serverData.bankroll === 'number') {
             setBankroll(serverData.bankroll);
@@ -570,7 +570,7 @@ export default function App() {
 
   // 5. Import new ticket
   const handleImportTicket = (ticket: BetTicket, openMistakeAdvisor: boolean = true) => {
-    setTickets(prev => [ticket, ...prev]);
+    setTickets(prev => [ticket, ...prev.filter(t => t.id !== ticket.id)]);
     // Adjust bankroll based on outcome
     if (ticket.status === 'won') {
       setBankroll(prev => prev + ticket.profitZar);
@@ -669,7 +669,7 @@ export default function App() {
 
   // 8. Add custom ticket
   const handleSaveTicket = (ticket: BetTicket) => {
-    setTickets(prev => [ticket, ...prev]);
+    setTickets(prev => [ticket, ...prev.filter(t => t.id !== ticket.id)]);
     showToast(`Saved ticket ${ticket.id} to ledger!`);
   };
 
@@ -807,7 +807,7 @@ export default function App() {
       })),
     };
 
-    setTickets(prev => [newTicket, ...prev]);
+    setTickets(prev => [newTicket, ...prev.filter(t => t.id !== newTicket.id)]);
     setBankroll(prev => Math.max(0, prev - slip.recommendedStakeZar));
     showToast(`Logged "${slip.title}" (R${slip.recommendedStakeZar}) directly to your Hollywoodbets ledger!`);
   };
@@ -944,6 +944,7 @@ export default function App() {
             currentBankrollZar={bankroll}
             intelligenceState={intelligenceState}
             blacklistedTeams={antiLossFirewallEnabled ? blacklistedTeams : []}
+            pendingTickets={tickets.filter(t => t.status === 'pending')}
             initialSelectedTeam={validatorInitialTeam}
             preloadedLegs={validatorPreloadedLegs}
             activeFixtures={activeFixtures}

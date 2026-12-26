@@ -15,6 +15,7 @@ import {
   RefreshCw
 } from 'lucide-react';
 import { BetTicket, BetLeg } from '../types/betting';
+import { calculateStakeRecoveryHedge } from '../utils/hollywoodbetsRules';
 
 interface RemainingLeg {
   id: string;
@@ -105,6 +106,10 @@ export const FairCashOutCalculatorModal: React.FC<FairCashOutCalculatorModalProp
     : 0;
   const netCashOutProfit = offeredCashOutZar - stakeZar;
   const hedgeAdvantageZar = guaranteedProfitWithHedge - netCashOutProfit;
+
+  // 5. Cash-Out Implied Break-Even Bar & Middle-Ground Stake-Recovery Hedge
+  const cashOutBreakEvenPct = potentialPayoutZar > 0 ? (offeredCashOutZar / potentialPayoutZar) * 100 : 0;
+  const stakeRecoveryHedge = calculateStakeRecoveryHedge(stakeZar, potentialPayoutZar, counterHedgeOdds);
 
   // Decision & Recommendation
   let recommendationBadge: { label: string; color: string; desc: string; icon: any };
@@ -240,9 +245,10 @@ export const FairCashOutCalculatorModal: React.FC<FairCashOutCalculatorModalProp
               R {offeredCashOutZar.toLocaleString()}
             </div>
             <div className="text-[11px] text-slate-400 mt-1">
-              Net Profit if accepted: <strong className={netCashOutProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+              Net Profit: <strong className={netCashOutProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
                 {netCashOutProfit >= 0 ? '+' : ''}R {netCashOutProfit.toLocaleString()}
               </strong>
+              {' · '}Break-even bar: <strong className="text-amber-300 font-mono">{cashOutBreakEvenPct.toFixed(1)}%</strong>
             </div>
           </div>
 
@@ -480,6 +486,29 @@ export const FairCashOutCalculatorModal: React.FC<FairCashOutCalculatorModalProp
               </span>
             </div>
           </div>
+
+          {stakeRecoveryHedge.viable && (
+            <div className="mt-2 p-3 rounded-lg bg-slate-900/90 border border-purple-800/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
+              <div className="space-y-0.5">
+                <div className="font-bold text-purple-300">
+                  Middle-Ground Stake-Recovery Option (Keep Upside)
+                </div>
+                <p className="text-slate-400">
+                  Stake <strong className="text-white font-mono">R {stakeRecoveryHedge.hedgeStakeZar.toFixed(2)}</strong> on the counter-market @ {counterHedgeOdds.toFixed(2)}x to recover your R{stakeZar} stake if the slip busts.
+                </p>
+              </div>
+              <div className="flex items-center gap-3 font-mono shrink-0">
+                <div>
+                  <span className="text-[9px] text-slate-500 block uppercase">If Slip Wins</span>
+                  <span className="font-bold text-emerald-400">+R {stakeRecoveryHedge.netProfitIfTicketWinsZar.toFixed(2)}</span>
+                </div>
+                <div>
+                  <span className="text-[9px] text-slate-500 block uppercase">If Busts</span>
+                  <span className="font-bold text-slate-200">R {stakeRecoveryHedge.netProfitIfHedgeWinsZar.toFixed(2)}</span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Footer */}

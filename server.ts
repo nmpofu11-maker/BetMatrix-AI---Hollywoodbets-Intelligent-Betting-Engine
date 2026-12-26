@@ -9,7 +9,12 @@ import { fetchConfiguredMatchResults } from './src/services/providerResults.ts';
 import { settleTicketsFromResults } from './src/services/ticketSettlement.ts';
 import { startAutomation, syncFixturesAndPredict, settleAndLearn, backfillRatings, importSheet, tick as automationTick, getAutomationStatus, toEvidence } from './src/services/automation.ts';
 import { loadPredictions, savePredictions, predictionStats, predictionsForDate, localDate, emptyStore } from './src/services/predictionLedger.ts';
-import { mergeTicketLists } from './src/utils/ledgerMerge.ts';
+import { mergeTicketLists, cleanTickets } from './src/utils/ledgerMerge.ts';
+import {
+  calculateHollywoodbetsSlip,
+  evaluateSlipGuardrails,
+  HOLLYWOODBETS_MASTER_RULES_PROMPT,
+} from './src/utils/hollywoodbetsRules.ts';
 import { 
   INITIAL_BET_HISTORY, 
   INITIAL_INTELLIGENCE_STATE, 
@@ -50,6 +55,7 @@ function loadServerLedger(): ServerLedgerState {
       const data = fs.readFileSync(LEDGER_STORAGE_FILE, 'utf-8');
       const parsed = JSON.parse(data);
       if (parsed && Array.isArray(parsed.tickets)) {
+        parsed.tickets = cleanTickets(parsed.tickets);
         return parsed;
       }
     }
@@ -81,6 +87,9 @@ function loadServerLedger(): ServerLedgerState {
 let currentLedgerState: ServerLedgerState = loadServerLedger();
 
 function saveServerLedger(state: ServerLedgerState) {
+  if (state && Array.isArray(state.tickets)) {
+    state.tickets = cleanTickets(state.tickets);
+  }
   currentLedgerState = state;
   try {
     fs.writeFileSync(LEDGER_STORAGE_FILE, JSON.stringify(state, null, 2), 'utf-8');
@@ -302,7 +311,7 @@ app.post('/api/ledger/state', (req: Request, res: Response) => {
     if (Array.isArray(tickets)) {
       // A settled outcome recorded by the server (automatic settlement) must never be
       // overwritten by a stale "pending" copy held by an idle browser tab.
-      updatedTickets = mergeTicketLists(currentLedgerState.tickets, tickets);
+      updatedTickets = cleanTickets(mergeTicketLists(currentLedgerState.tickets, tickets));
     }
 
     const newState: ServerLedgerState = {
@@ -826,9 +835,15 @@ app.post('/api/ai/analyze-bet-slip', async (req: Request, res: Response) => {
       }
     }
 
+    const slipSummary = calculateHollywoodbetsSlip(slipLegs, stake);
+    const pendingRefs = (currentLedgerState.tickets || []).filter((t: any) => t?.status === 'pending');
+    const guardrailAlerts = evaluateSlipGuardrails(slipLegs, pendingRefs);
+    const criticalGuardrails = guardrailAlerts.filter(g => g.severity === 'critical');
+
     const computeKellyStake = (prob: number) => {
       if (!hasBankroll) return 0;
-      const b = combinedOdds - 1;
+      const effectiveMultiplier = Math.max(1.01, slipSummary.finalTotalMultiplier || combinedOdds);
+      const b = effectiveMultiplier - 1;
       const q = 1 - prob;
       const fullKelly = b > 0 ? Math.max(0, (b * prob - q) / b) : 0;
       const rawKelly = Math.round(rawBankroll * Math.min(0.06, fullKelly * 0.5));
@@ -841,44 +856,60 @@ app.post('/api/ai/analyze-bet-slip', async (req: Request, res: Response) => {
       ? `Note: Configure a positive bankroll to compute exact Kelly stake sizing. `
       : '';
 
+    const guardrailPrefix = criticalGuardrails.length > 0
+      ? `GUARDRAIL ALERT: ${criticalGuardrails.map(g => `${g.title}${g.legMatch ? ` (${g.legMatch})` : ''}`).join('; ')}. `
+      : '';
+
     if (!isGeminiAvailable()) {
-      // Algorithmic evaluation
-      const impliedProb = 1 / Math.max(combinedOdds, 1.01);
-      const estimatedTrueProb = Math.max(0.05, Math.min(0.95, impliedProb * (trapDetections.length > 0 ? 0.82 : 1.08)));
-      const evPercent = Number(((estimatedTrueProb * combinedOdds - 1) * 100).toFixed(1));
+      // Algorithmic evaluation with exact bonus math & stress test
+      const effectiveMultiplier = slipSummary.finalTotalMultiplier || combinedOdds;
+      const impliedProb = 1 / Math.max(effectiveMultiplier, 1.01);
+      const hasMajorRisk = trapDetections.length > 0 || criticalGuardrails.length > 0;
+      const estimatedTrueProb = Math.max(0.02, Math.min(0.95, impliedProb * (hasMajorRisk ? 0.80 : 1.04)));
+      const evPercent = Number(((estimatedTrueProb * effectiveMultiplier - 1) * 100).toFixed(1));
       const kellyStake = computeKellyStake(estimatedTrueProb);
 
       return res.json({
-        verdict: trapDetections.length > 0 ? 'HIGH_RISK_TRAP' : overBankroll ? 'ACCUMULATOR_OVERLOAD' : (evPercent > 5 ? 'EXCELLENT_VALUE' : 'MODERATE_VALUE'),
-        totalOdds: Number(combinedOdds.toFixed(2)),
-        potentialPayoutZar: Number((stake * combinedOdds).toFixed(2)),
+        verdict: hasMajorRisk ? 'HIGH_RISK_TRAP' : overBankroll ? 'ACCUMULATOR_OVERLOAD' : (evPercent > 5 ? 'EXCELLENT_VALUE' : 'MODERATE_VALUE'),
+        totalOdds: Number(slipSummary.finalTotalMultiplier.toFixed(2)),
+        potentialPayoutZar: slipSummary.totalReturnZar,
+        netProfitZar: slipSummary.netProfitZar,
+        bonusPercent: slipSummary.bonusPercent,
+        stressTestHitProbPct: slipSummary.stressTestHitProbPct,
         estimatedTrueProbability: Number((estimatedTrueProb * 100).toFixed(1)),
         expectedValuePercent: evPercent,
         recommendedKellyStakeZar: kellyStake,
         trapDetections,
         positiveAnchors,
-        unrestrictedOptimizationAdvice: bankrollPrefix + (trapDetections.length > 0
+        guardrailAlerts,
+        unrestrictedOptimizationAdvice: bankrollPrefix + guardrailPrefix + (trapDetections.length > 0
           ? `CRITICAL RISK ALERT: Your slip contains ${trapDetections.length} high-volatility trap team(s). Eliminating ${trapDetections.map((t: any) => t.team).join(', ')} reduces cumulative accumulator failure variance.`
-          : `Slip configuration evaluated at ${evPercent >= 0 ? '+' : ''}${evPercent}% EV.${hasBankroll ? ` Recommended stake is R${kellyStake} based on half-Kelly bankroll allocation.` : ''}`),
-        riskLevel: trapDetections.length > 0 || overBankroll ? 'DANGER' : (slipLegs.length > 4 ? 'ELEVATED' : 'SAFE'),
+          : `Bonus-adjusted (${slipSummary.bonusPercent}%) return R${slipSummary.totalReturnZar.toFixed(2)} (net R${slipSummary.netProfitZar.toFixed(2)}) evaluated at ${evPercent >= 0 ? '+' : ''}${evPercent}% EV. -5%/leg stress test hit chance: ${slipSummary.stressTestHitProbPct.toFixed(1)}%.${hasBankroll ? ` Half-Kelly stake: R${kellyStake}.` : ''}`),
+        riskLevel: hasMajorRisk || overBankroll ? 'DANGER' : (slipLegs.length > 4 ? 'ELEVATED' : 'SAFE'),
       });
     }
 
     const aiPrompt = `
 You are the BetMatrix AI Super-Learning Prediction Engine for Hollywoodbets.
+${HOLLYWOODBETS_MASTER_RULES_PROMPT}
+
 Analyze this proposed bet slip:
-Total Legs: ${slipLegs.length}
+Total Legs: ${slipLegs.length} (Soccer Bonus Bonanza: +${slipSummary.bonusPercent}%)
+Exact Raw Net Odds: ${slipSummary.netRawProfitOdds.toFixed(4)} | Final Net Odds: ${slipSummary.finalNetProfitOdds.toFixed(4)} (${slipSummary.finalTotalMultiplier.toFixed(2)}x total return)
+Implied Hit Chance: ${slipSummary.impliedHitProbPct.toFixed(2)}% | -5%/Leg Stress Test: ${slipSummary.stressTestHitProbPct.toFixed(2)}%
 Leg Details: ${JSON.stringify(slipLegs, null, 2)}
-Stake: R${stake} ZAR
+Stake: R${stake} ZAR (Hala Kasha R20+ eligible: ${slipSummary.halaKashaEligible ? 'YES' : 'NO'})
+Net Profit ("Possible winnings"): R${slipSummary.netProfitZar.toFixed(2)} | Total Return: R${slipSummary.totalReturnZar.toFixed(2)}
 User Current Bankroll: ${hasBankroll ? `R${rawBankroll} ZAR` : 'Not configured (R0)'}
 Identified Trap Teams from Matrix: ${JSON.stringify(trapDetections)}
 Identified Positive Anchors: ${JSON.stringify(positiveAnchors)}
+Triggered Pre-Submit Guardrails: ${JSON.stringify(guardrailAlerts)}
 
-Provide a rigorous mathematical and strategic assessment:
+Provide a rigorous mathematical and strategic assessment following the Master Rulebook above:
 1. Verdict: 'HIGH_RISK_TRAP', 'MODERATE_VALUE', 'EXCELLENT_VALUE', or 'ACCUMULATOR_OVERLOAD'
 2. Expected Value Percentage (EV%)
 3. Recommended Kelly Stake in ZAR (0 if bankroll is not configured, otherwise capped within bankroll)
-4. Unrestricted optimization advice explaining specific leg adjustments, replacement suggestions, and risk management warnings.
+4. Unrestricted optimization advice explaining specific leg adjustments (e.g., cutting 0.95+ BTTS traps, avoiding SRL/youth variance, respecting odds drift, DNB push tier drops, or eliminating pending ticket overlap), and never calling any accumulator "safe".
 `;
 
     const response = await ai.models.generateContent({
@@ -919,16 +950,20 @@ Provide a rigorous mathematical and strategic assessment:
       ? Math.min(rawBankroll, Math.max(0, Number(parsed.recommendedKellyStakeZar) || computeKellyStake(fallbackProb)))
       : 0;
     return res.json({
-      verdict: parsed.verdict || (trapDetections.length > 0 ? 'HIGH_RISK_TRAP' : overBankroll ? 'ACCUMULATOR_OVERLOAD' : 'MODERATE_VALUE'),
-      totalOdds: Number(combinedOdds.toFixed(2)),
-      potentialPayoutZar: Number((stake * combinedOdds).toFixed(2)),
-      estimatedTrueProbability: parsed.estimatedTrueProbability ?? 45,
+      verdict: parsed.verdict || ((trapDetections.length > 0 || criticalGuardrails.length > 0) ? 'HIGH_RISK_TRAP' : overBankroll ? 'ACCUMULATOR_OVERLOAD' : 'MODERATE_VALUE'),
+      totalOdds: Number(slipSummary.finalTotalMultiplier.toFixed(2)),
+      potentialPayoutZar: slipSummary.totalReturnZar,
+      netProfitZar: slipSummary.netProfitZar,
+      bonusPercent: slipSummary.bonusPercent,
+      stressTestHitProbPct: slipSummary.stressTestHitProbPct,
+      estimatedTrueProbability: parsed.estimatedTrueProbability ?? slipSummary.impliedHitProbPct,
       expectedValuePercent: parsed.expectedValuePercent ?? 0,
       recommendedKellyStakeZar: kellyStake,
-      riskLevel: overBankroll ? 'DANGER' : (parsed.riskLevel || (trapDetections.length > 0 ? 'DANGER' : 'SAFE')),
+      riskLevel: overBankroll || criticalGuardrails.length > 0 ? 'DANGER' : (parsed.riskLevel || (trapDetections.length > 0 ? 'DANGER' : 'SAFE')),
       trapDetections,
       positiveAnchors,
-      unrestrictedOptimizationAdvice: bankrollPrefix + (parsed.unrestrictedOptimizationAdvice || ''),
+      guardrailAlerts,
+      unrestrictedOptimizationAdvice: bankrollPrefix + guardrailPrefix + (parsed.unrestrictedOptimizationAdvice || ''),
       suggestedLegAdjustments: parsed.suggestedLegAdjustments || [],
     });
   } catch (err: any) {

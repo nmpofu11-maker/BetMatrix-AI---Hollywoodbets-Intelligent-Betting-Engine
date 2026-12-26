@@ -7,7 +7,7 @@ import { parseDelimited, rowsToObjects, mapFixtureRows, mapResultRows, sheetToOb
 import { mergeFixturesFuzzy, mergeResultsFuzzy } from '../src/services/dataMerge.ts';
 import { createPredictions, emptyStore, learnFromResults, recalibrate, settlePredictions, predictionStats } from '../src/services/predictionLedger.ts';
 import { settleTicketsFromResults } from '../src/services/ticketSettlement.ts';
-import { mergeTicketLists } from '../src/utils/ledgerMerge.ts';
+import { mergeTicketLists, cleanTickets, applyServerSettlements } from '../src/utils/ledgerMerge.ts';
 import { mapEspnEvents, mapApiFootball, footballDataSeasonCode } from '../src/services/freeSources.ts';
 
 test('team names: bookmaker vs provider names match, different clubs do not', () => {
@@ -90,6 +90,27 @@ test('ledger merge: a stale pending copy cannot overwrite a server settlement', 
   const client = [{ id: 't1', status: 'pending', note: 'mine', legs: [{ id: 'l1', status: 'pending' }] }];
   const m = mergeTicketLists(server, client)[0];
   assert.equal(m.status, 'won'); assert.equal(m.legs[0].status, 'won'); assert.equal(m.note, 'mine'); assert.equal(m.actualPayoutZar, 34);
+});
+
+test('ticket deduplication: cleanTickets and mergeTicketLists strictly prevent duplicate ticket IDs', () => {
+  const rawList = [
+    { id: '2083007843015492', status: 'pending', stakeZar: 10 },
+    { id: '2083007843015492', status: 'pending', stakeZar: 10 },
+    { id: 'other-ticket', status: 'won', stakeZar: 20 },
+  ];
+  const cleaned = cleanTickets(rawList);
+  assert.equal(cleaned.length, 2);
+  assert.equal(cleaned[0].id, '2083007843015492');
+  assert.equal(cleaned[1].id, 'other-ticket');
+
+  const merged = mergeTicketLists([], rawList);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].id, '2083007843015492');
+
+  const applied = applyServerSettlements(rawList, [{ id: '2083007843015492', status: 'won' }]);
+  assert.equal(applied.tickets.length, 2);
+  assert.equal(applied.changed, 1);
+  assert.equal(applied.tickets[0].status, 'won');
 });
 
 test('provider payload mappers never invent odds and only settle finished games', () => {

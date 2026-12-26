@@ -21,11 +21,17 @@ import {
   FileText
 } from 'lucide-react';
 import { FixtureSchedule, BetLeg, BetTicket, SuperLearningIntelligenceState } from '../types/betting';
+import {
+  calculateHollywoodbetsSlip,
+  evaluateSlipGuardrails,
+  parseOddsToDecimal,
+} from '../utils/hollywoodbetsRules';
 
 interface BetValidatorBuilderProps {
   currentBankrollZar: number;
   intelligenceState: SuperLearningIntelligenceState;
   blacklistedTeams: string[];
+  pendingTickets?: BetTicket[];
   initialSelectedTeam?: string | null;
   preloadedLegs?: BetLeg[] | null;
   activeFixtures?: FixtureSchedule[];
@@ -37,6 +43,7 @@ export const BetValidatorBuilder: React.FC<BetValidatorBuilderProps> = ({
   currentBankrollZar,
   intelligenceState,
   blacklistedTeams,
+  pendingTickets = [],
   initialSelectedTeam,
   preloadedLegs,
   activeFixtures = [],
@@ -171,6 +178,7 @@ export const BetValidatorBuilder: React.FC<BetValidatorBuilderProps> = ({
   const [customAway, setCustomAway] = React.useState('');
   const [customMarket, setCustomMarket] = React.useState('Home Win');
   const [customOdds, setCustomOdds] = React.useState('1.65');
+  const [customOddsMode, setCustomOddsMode] = React.useState<'decimal' | 'hb_net'>('decimal');
   const [customLeague, setCustomLeague] = React.useState('Betway Premiership');
 
   // Compute authentic Hollywoodbets Double Chance and BTTS odds dynamically
@@ -233,16 +241,20 @@ export const BetValidatorBuilder: React.FC<BetValidatorBuilderProps> = ({
     }
   }, [initialSelectedTeam, preloadedLegs]);
 
-  // Combined Odds & Payout
-  const totalOdds = React.useMemo(() => {
-    if (legs.length === 0) return 0;
-    const product = legs.reduce((acc, l) => acc * (Number(l.odds) || 1), 1);
-    return Number(product.toFixed(2));
-  }, [legs]);
+  // Verified Hollywoodbets Soccer Bonus Bonanza math & stress test
+  const slipSummary = React.useMemo(
+    () => calculateHollywoodbetsSlip(legs, stakeZar),
+    [legs, stakeZar]
+  );
 
-  const potentialPayout = React.useMemo(() => {
-    return Number((stakeZar * totalOdds).toFixed(2));
-  }, [stakeZar, totalOdds]);
+  const totalOdds = slipSummary.finalTotalMultiplier;
+  const potentialPayout = slipSummary.totalReturnZar;
+
+  // Pre-submit tactical guardrails (SRL, 0.95+ BTTS traps, youth/lower-tier, pending overlap, DNB tier drop)
+  const guardrailAlerts = React.useMemo(
+    () => evaluateSlipGuardrails(legs, pendingTickets),
+    [legs, pendingTickets]
+  );
 
   // Check for trap teams in the slip immediately
   const activeTrapAlerts = React.useMemo(() => {
@@ -463,6 +475,11 @@ export const BetValidatorBuilder: React.FC<BetValidatorBuilderProps> = ({
   const handleAddCustomLeg = (e: React.FormEvent) => {
     e.preventDefault();
     if (!customHome || !customAway) return;
+    const parsedDecimal = parseOddsToDecimal(customOdds, customOddsMode);
+    if (!parsedDecimal || parsedDecimal <= 1) {
+      setAnalysisError('Enter valid odds (e.g. 1.65 decimal, or 0.65 / 4-10 in HB Net mode).');
+      return;
+    }
     const newLeg: BetLeg = {
       id: `leg-custom-${Date.now()}`,
       match: `${customHome} vs ${customAway}`,
@@ -470,13 +487,14 @@ export const BetValidatorBuilder: React.FC<BetValidatorBuilderProps> = ({
       awayTeam: customAway,
       targetTeam: customHome,
       market: customMarket,
-      odds: parseFloat(customOdds) || 1.5,
+      odds: parsedDecimal,
       status: 'pending',
       league: customLeague,
     };
     setLegs(prev => [...prev, newLeg]);
     setCustomHome('');
     setCustomAway('');
+    setAnalysisError(null);
   };
 
   const handleSaveToHollywoodbetsLedger = () => {
@@ -492,7 +510,7 @@ export const BetValidatorBuilder: React.FC<BetValidatorBuilderProps> = ({
       status: 'pending',
       profitZar: 0,
       platform: 'Hollywoodbets',
-      notes: `Validated via AI Super-Learning Engine. EV: ${analysisResult?.expectedValuePercent || 'N/A'}%`,
+      notes: `Validated via BetMatrix Engine. Bonus: ${slipSummary.bonusPercent}%. Net Odds: ${slipSummary.finalNetProfitOdds.toFixed(2)}. Net Profit: R${slipSummary.netProfitZar.toFixed(2)}. EV: ${analysisResult?.expectedValuePercent ?? 'N/A'}%`,
     };
     onSaveTicket(newTicket);
     alert(`Ticket ${newTicket.id} saved to your Hollywoodbets Betting Ledger!`);
@@ -1126,8 +1144,31 @@ export const BetValidatorBuilder: React.FC<BetValidatorBuilderProps> = ({
           </div>
 
           {/* Custom Leg Input Accordion */}
-          <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-xl">
-            <h3 className="text-sm font-bold text-white mb-2">Add Custom Match Selection</h3>
+          <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-white">Add Custom Match Selection</h3>
+              <div className="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => setCustomOddsMode('decimal')}
+                  className={`px-2 py-0.5 rounded font-bold transition ${
+                    customOddsMode === 'decimal' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Decimal (1.45)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCustomOddsMode('hb_net')}
+                  className={`px-2 py-0.5 rounded font-bold transition ${
+                    customOddsMode === 'hb_net' ? 'bg-purple-600 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                  title="Enter Hollywoodbets slip net odds like 0.45 or fractional like 4-10"
+                >
+                  HB Net (0.45)
+                </button>
+              </div>
+            </div>
             <form onSubmit={handleAddCustomLeg} className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
               <input
                 type="text"
@@ -1147,7 +1188,7 @@ export const BetValidatorBuilder: React.FC<BetValidatorBuilderProps> = ({
               />
               <input
                 type="text"
-                placeholder="Market (e.g. Over 1.5)"
+                placeholder="Market (e.g. BTTS Yes)"
                 value={customMarket}
                 onChange={(e) => setCustomMarket(e.target.value)}
                 className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-white"
@@ -1155,9 +1196,8 @@ export const BetValidatorBuilder: React.FC<BetValidatorBuilderProps> = ({
               />
               <div className="flex items-center gap-1.5">
                 <input
-                  type="number"
-                  step="0.05"
-                  placeholder="Odds"
+                  type="text"
+                  placeholder={customOddsMode === 'hb_net' ? '0.45' : '1.45'}
                   value={customOdds}
                   onChange={(e) => setCustomOdds(e.target.value)}
                   className="w-16 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-white font-mono"
@@ -1171,6 +1211,11 @@ export const BetValidatorBuilder: React.FC<BetValidatorBuilderProps> = ({
                 </button>
               </div>
             </form>
+            {customOddsMode === 'hb_net' && (
+              <p className="text-[10px] text-purple-300">
+                HB Net mode converts slip display odds (e.g. <span className="font-mono">0.45</span> → <span className="font-mono">1.45x</span>) or fractions (<span className="font-mono">4-10</span> → <span className="font-mono">1.40x</span>) automatically.
+              </p>
+            )}
           </div>
 
         </div>
@@ -1199,6 +1244,35 @@ export const BetValidatorBuilder: React.FC<BetValidatorBuilderProps> = ({
                 Clear Slip
               </button>
             </div>
+
+            {/* Pre-Submit Guardrails Banner */}
+            {guardrailAlerts.length > 0 && (
+              <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-600/60 text-amber-100 text-xs space-y-2">
+                <div className="flex items-center gap-1.5 font-bold text-amber-300">
+                  <AlertTriangle className="w-4 h-4 text-amber-400" />
+                  <span>PRE-SUBMIT GUARDRAILS ({guardrailAlerts.length})</span>
+                </div>
+                <div className="space-y-1.5">
+                  {guardrailAlerts.map((g, gIdx) => (
+                    <div
+                      key={`guardrail-${g.code}-${gIdx}`}
+                      className={`text-[11px] leading-relaxed p-2 rounded-lg border ${
+                        g.severity === 'critical'
+                          ? 'bg-rose-950/60 border-rose-700/70 text-rose-200'
+                          : g.severity === 'warning'
+                          ? 'bg-amber-950/60 border-amber-700/50 text-amber-100'
+                          : 'bg-slate-950/70 border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      <strong className={g.severity === 'critical' ? 'text-rose-300' : g.severity === 'warning' ? 'text-amber-300' : 'text-cyan-300'}>
+                        {g.title}:
+                      </strong>{' '}
+                      {g.detail}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Trap Alerts in Slip Banner */}
             {activeTrapAlerts.length > 0 && (
@@ -1306,18 +1380,62 @@ export const BetValidatorBuilder: React.FC<BetValidatorBuilderProps> = ({
                 </div>
               </div>
 
-              {/* Total Summary */}
+              {/* Verified Hollywoodbets Payout & Stress-Test Summary */}
               <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 space-y-1.5 text-xs">
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>Combined Odds:</span>
-                  <span className="font-mono font-bold text-cyan-300">{totalOdds}x</span>
+                  <span>Raw Net Odds (HB Slip):</span>
+                  <span className="font-mono text-slate-200">{slipSummary.netRawProfitOdds.toFixed(2)}</span>
                 </div>
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>Potential Return:</span>
-                  <span className="font-mono font-bold text-amber-400 text-sm">
-                    R {potentialPayout.toLocaleString()}
+                  <span>Soccer Bonus Bonanza ({slipSummary.legCount} legs):</span>
+                  <span className="font-mono font-bold text-emerald-400">+{slipSummary.bonusPercent}%</span>
+                </div>
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>Final Net Odds (HB Slip):</span>
+                  <span className="font-mono font-bold text-cyan-300">
+                    {slipSummary.finalNetProfitOdds.toFixed(2)} ({slipSummary.finalTotalMultiplier.toFixed(2)}x)
                   </span>
                 </div>
+                <div className="flex items-center justify-between text-slate-400 pt-1 border-t border-slate-800/80">
+                  <span>Net Profit (Possible Winnings):</span>
+                  <span className="font-mono font-bold text-emerald-300">
+                    R {slipSummary.netProfitZar.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>Total Return (Stake + Profit):</span>
+                  <span className="font-mono font-bold text-amber-400 text-sm">
+                    R {slipSummary.totalReturnZar.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                </div>
+
+                {legs.length > 0 && (
+                  <div className="pt-2 mt-1 border-t border-slate-800/80 grid grid-cols-2 gap-2 text-[10px]">
+                    <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">
+                      <span className="text-slate-500 block">Implied Hit Chance</span>
+                      <span className="font-mono font-bold text-slate-200">
+                        {slipSummary.impliedHitProbPct.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">
+                      <span className="text-slate-500 block">-5%/Leg Stress Test</span>
+                      <span className="font-mono font-bold text-amber-300">
+                        {slipSummary.stressTestHitProbPct.toFixed(1)}%
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {legs.length > 0 && (
+                  <div className="flex items-center justify-between text-[10px] pt-1">
+                    <span className={slipSummary.halaKashaEligible ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
+                      {slipSummary.halaKashaEligible ? '✓ Hala Kasha R20+ eligible' : 'Below R20 Hala Kasha min'}
+                    </span>
+                    <span className="text-slate-500">
+                      Confirm {slipSummary.legCount} active leg{slipSummary.legCount === 1 ? '' : 's'} on slip
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { BetTicket, SuperLearningIntelligenceState, TodaysFeaturedSlip } from '../types/betting';
 import { generatePendingSlipBestSelections } from '../utils/analytics';
+import { cleanTickets } from '../utils/ledgerMerge';
 
 interface PendingSlipBestSelectionsCardProps {
   pendingTickets: BetTicket[];
@@ -35,12 +36,14 @@ export const PendingSlipBestSelectionsCard: React.FC<PendingSlipBestSelectionsCa
   onOpenCashOutCalculator,
   onShowToast,
 }) => {
+  const uniquePendingTickets = React.useMemo(() => cleanTickets(pendingTickets), [pendingTickets]);
+
   const [selectedTicketId, setSelectedTicketId] = useState<string>(
-    pendingTickets[0]?.id || ''
+    uniquePendingTickets[0]?.id || ''
   );
   const [expandedLegs, setExpandedLegs] = useState<Record<string, boolean>>({});
 
-  if (!pendingTickets || pendingTickets.length === 0) {
+  if (!uniquePendingTickets || uniquePendingTickets.length === 0) {
     return (
       <div className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 text-center space-y-3 my-4">
         <div className="w-12 h-12 rounded-2xl bg-purple-950/60 border border-purple-800/40 text-purple-400 flex items-center justify-center mx-auto">
@@ -54,7 +57,7 @@ export const PendingSlipBestSelectionsCard: React.FC<PendingSlipBestSelectionsCa
     );
   }
 
-  const activeTicket = pendingTickets.find(t => t.id === selectedTicketId) || pendingTickets[0];
+  const activeTicket = uniquePendingTickets.find(t => t.id === selectedTicketId) || uniquePendingTickets[0];
   const audit = generatePendingSlipBestSelections(activeTicket, intelligenceState);
 
   if (!audit) return null;
@@ -127,7 +130,7 @@ export const PendingSlipBestSelectionsCard: React.FC<PendingSlipBestSelectionsCa
         </div>
 
         {/* Ticket Selector Dropdown if multiple */}
-        {pendingTickets.length > 1 && (
+        {uniquePendingTickets.length > 1 && (
           <div className="flex items-center gap-2 bg-slate-900 p-1.5 rounded-xl border border-slate-800">
             <span className="text-xs text-slate-400 font-medium pl-2">Select Slip:</span>
             <select
@@ -135,8 +138,8 @@ export const PendingSlipBestSelectionsCard: React.FC<PendingSlipBestSelectionsCa
               onChange={(e) => setSelectedTicketId(e.target.value)}
               className="bg-slate-950 text-amber-300 font-mono text-xs font-bold rounded-lg px-2.5 py-1.5 border border-purple-800/60 focus:outline-none focus:border-amber-400"
             >
-              {pendingTickets.map(t => (
-                <option key={t.id} value={t.id}>
+              {uniquePendingTickets.map((t, idx) => (
+                <option key={`pending-opt-${t.id || 't'}-${idx}`} value={t.id}>
                   #{t.id} ({t.legs.length} Legs — R{t.stakeZar} Stake)
                 </option>
               ))}
@@ -197,7 +200,7 @@ export const PendingSlipBestSelectionsCard: React.FC<PendingSlipBestSelectionsCa
 
             return (
               <div
-                key={leg.legId || `leg-${idx}`}
+                key={`best-sel-leg-${leg.legId || 'l'}-${idx}`}
                 className={`p-3.5 rounded-xl border transition-all space-y-2.5 ${
                   isModified
                     ? 'bg-gradient-to-r from-slate-950 via-purple-950/20 to-slate-950 border-purple-700/60 hover:border-purple-500'

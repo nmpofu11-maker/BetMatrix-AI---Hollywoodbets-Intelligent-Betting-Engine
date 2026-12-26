@@ -33,19 +33,47 @@ export function mergeTicket(server: any, client: any): any {
   return { ...server, ...client, legs };
 }
 
-/** Union by id; the client list defines which tickets exist (so deletions still work). */
-export function mergeTicketLists(serverTickets: any[], clientTickets: any[]): any[] {
-  const byId = new Map((Array.isArray(serverTickets) ? serverTickets : []).map(t => [t?.id, t]));
-  return (Array.isArray(clientTickets) ? clientTickets : []).map(c => mergeTicket(byId.get(c?.id), c));
+export function cleanTickets<T extends { id?: string }>(list: T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const t of Array.isArray(list) ? list : []) {
+    if (!t || !t.id) continue;
+    if (seen.has(t.id)) continue;
+    seen.add(t.id);
+    out.push(t);
+  }
+  return out;
 }
 
-/** For the browser: take server-side settlements into local state without losing local edits. */
+/** Union by id; the client list defines which tickets exist (so deletions still work). Deduplicates by ID. */
+export function mergeTicketLists(serverTickets: any[], clientTickets: any[]): any[] {
+  const byId = new Map((Array.isArray(serverTickets) ? serverTickets : []).map(t => [t?.id, t]));
+  const seen = new Set<string>();
+  const out: any[] = [];
+  for (const c of Array.isArray(clientTickets) ? clientTickets : []) {
+    if (!c || !c.id || seen.has(c.id)) continue;
+    seen.add(c.id);
+    out.push(mergeTicket(byId.get(c.id), c));
+  }
+  return out;
+}
+
+/** For the browser: take server-side settlements into local state without losing local edits. Deduplicates by ID. */
 export function applyServerSettlements(localTickets: any[], serverTickets: any[]): { tickets: any[]; changed: number } {
-  const server = new Map((Array.isArray(serverTickets) ? serverTickets : []).map(t => [t?.id, t])); let changed = 0;
-  const tickets = localTickets.map(l => {
-    const s = server.get(l?.id);
-    if (s && isSettled(s.status) && !isSettled(l.status)) { changed++; return mergeTicket(s, l); }
-    return l;
-  });
+  const server = new Map((Array.isArray(serverTickets) ? serverTickets : []).map(t => [t?.id, t]));
+  let changed = 0;
+  const seen = new Set<string>();
+  const tickets: any[] = [];
+  for (const l of Array.isArray(localTickets) ? localTickets : []) {
+    if (!l || !l.id || seen.has(l.id)) continue;
+    seen.add(l.id);
+    const s = server.get(l.id);
+    if (s && isSettled(s.status) && !isSettled(l.status)) {
+      changed++;
+      tickets.push(mergeTicket(s, l));
+    } else {
+      tickets.push(l);
+    }
+  }
   return { tickets, changed };
 }

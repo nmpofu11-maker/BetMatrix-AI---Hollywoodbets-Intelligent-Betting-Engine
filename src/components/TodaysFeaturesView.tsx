@@ -323,13 +323,13 @@ export const TodaysFeaturesView: React.FC<TodaysFeaturesViewProps> = ({
             <p className="mt-1">Try adjusting your filter or click "+ Add / Curate Custom Slip" to create one.</p>
           </div>
         ) : (
-          filteredSlips.map((slip) => {
+          filteredSlips.map((slip, sIdx) => {
             const isExpanded = expandedSlipId === slip.id;
             const isCustom = slip.curatedBy === 'MANUAL_PUNTER';
 
             return (
               <div
-                key={slip.id}
+                key={`todays-slip-${slip.id || 's'}-${sIdx}`}
                 className="bg-slate-900/90 border border-slate-800/90 hover:border-purple-600/60 rounded-2xl overflow-hidden shadow-xl transition"
               >
                 {/* Header Card Strip */}
@@ -676,8 +676,8 @@ export const TodaysFeaturesView: React.FC<TodaysFeaturesViewProps> = ({
                           className="w-full p-1.5 rounded bg-slate-900 border border-slate-700 text-slate-200 text-xs focus:outline-none"
                         >
                           <option value="">-- Choose verified upcoming fixture or type below --</option>
-                          {availableFixtures.slice(0, 15).map((f) => (
-                            <option key={f.id} value={f.id}>
+                          {availableFixtures.slice(0, 15).map((f, fIdx) => (
+                            <option key={`opt-fix-${f.id || 'f'}-${fIdx}`} value={f.id}>
                               {f.homeTeam} vs {f.awayTeam} ({f.league} - {f.homeOdds})
                             </option>
                           ))}

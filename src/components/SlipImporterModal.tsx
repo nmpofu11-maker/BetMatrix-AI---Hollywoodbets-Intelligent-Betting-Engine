@@ -339,7 +339,10 @@ Stake: R150.00. Potential Return: R725.00. Odds: 4.83.
 
   const handleConfirmImport = (openMistakeAdvisor: boolean = true) => {
     if (!parsedTicket) return;
-    onImportTicket(parsedTicket, openMistakeAdvisor);
+    const finalTicket = (isAlreadyImported && allowDuplicate)
+      ? { ...parsedTicket, id: `${parsedTicket.id}-dup-${Date.now().toString().slice(-4)}` }
+      : parsedTicket;
+    onImportTicket(finalTicket, openMistakeAdvisor);
     onClose();
   };
 

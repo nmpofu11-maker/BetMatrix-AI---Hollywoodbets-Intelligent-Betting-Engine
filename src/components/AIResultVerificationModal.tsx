@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { BetTicket, BetLeg } from '../types/betting';
 import { ShieldCheck, CheckCircle2, XCircle, Clock, RefreshCw, AlertTriangle, Sparkles, Database } from 'lucide-react';
+import { cleanTickets } from '../utils/ledgerMerge';
 
 interface AIResultVerificationModalProps {
   isOpen: boolean;
@@ -22,7 +23,7 @@ export const AIResultVerificationModal: React.FC<AIResultVerificationModalProps>
 
   if (!isOpen) return null;
 
-  const pendingTickets = tickets.filter(t => t.status === 'pending');
+  const pendingTickets = cleanTickets(tickets.filter(t => t.status === 'pending'));
 
   const handleRunVerification = async () => {
     setIsVerifying(true);
@@ -127,11 +128,11 @@ export const AIResultVerificationModal: React.FC<AIResultVerificationModalProps>
               </div>
             ) : (
               <div className="space-y-3">
-                {pendingTickets.map(ticket => {
+                {pendingTickets.map((ticket, tIdx) => {
                   const auditMatch = verificationReport?.find((r: any) => r.id === ticket.id);
                   return (
                     <div
-                      key={ticket.id}
+                      key={`ai-verify-ticket-${ticket.id || 't'}-${tIdx}`}
                       className="bg-slate-800/80 border border-slate-700 rounded-xl p-4 shadow-md space-y-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/60 pb-3">
@@ -148,11 +149,11 @@ export const AIResultVerificationModal: React.FC<AIResultVerificationModalProps>
 
                       {/* Legs list */}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                        {ticket.legs.map((leg: BetLeg) => {
+                        {ticket.legs.map((leg: BetLeg, lIdx: number) => {
                           const auditLeg = auditMatch?.legs?.find((al: any) => al.id === leg.id);
                           return (
                             <div
-                              key={leg.id}
+                              key={`ai-verify-leg-${ticket.id || 't'}-${leg.id || 'l'}-${lIdx}`}
                               className="bg-slate-900/60 border border-slate-800 rounded-lg p-3 text-xs space-y-1"
                             >
                               <div className="flex items-center justify-between">
